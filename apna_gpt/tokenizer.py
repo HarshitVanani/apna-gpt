@@ -18,15 +18,15 @@ and `BPETokenizer.from_gpt2`).
 from __future__ import annotations
 
 import codecs
-import hashlib
 import json
-import urllib.request
 from collections import Counter, defaultdict
 from itertools import pairwise
 from pathlib import Path
 from typing import Literal
 
 import regex  # unlike the built-in `re`, it understands \p{L} (letter) and \p{N} (number)
+
+from apna_gpt._download import download_verified
 
 # GPT-2's pre-tokenization pattern. In order: English contractions, words,
 # numbers, punctuation and other symbols, then whitespace. The optional leading
@@ -37,7 +37,6 @@ Pair = tuple[int, int]
 
 # GPT-2's tokenizer files. The Hugging Face repo calls them vocab.json and merges.txt;
 # they are byte for byte OpenAI's encoder.json and vocab.bpe, the names used here.
-GPT2_BASE_URL = "https://huggingface.co/openai-community/gpt2/resolve/main/"
 # local name -> (name in the repo, SHA-256 of the genuine file)
 GPT2_FILES = {
     "encoder.json": (
@@ -60,22 +59,10 @@ def fetch_gpt2_tokenizer_files(cache_dir: Path) -> tuple[Path, Path]:
     """
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    paths = []
-    for local_name, (remote_name, sha256) in GPT2_FILES.items():
-        path = cache_dir / local_name
-        paths.append(path)
-        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == sha256:
-            continue
-        with urllib.request.urlopen(GPT2_BASE_URL + remote_name, timeout=60) as response:
-            data = response.read()
-        actual = hashlib.sha256(data).hexdigest()
-        if actual != sha256:
-            raise ValueError(f"{remote_name}: SHA-256 is {actual}, expected {sha256}")
-        # Write under a temporary name first: an interrupted write must not leave
-        # a half file under the real name.
-        temporary = path.with_name(path.name + ".part")
-        temporary.write_bytes(data)
-        temporary.replace(path)
+    paths = [
+        download_verified(remote_name, cache_dir / local_name, sha256)
+        for local_name, (remote_name, sha256) in GPT2_FILES.items()
+    ]
     return paths[0], paths[1]
 
 

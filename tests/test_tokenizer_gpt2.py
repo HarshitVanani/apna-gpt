@@ -11,7 +11,7 @@ import random
 import pytest
 import tiktoken
 
-from apna_gpt import tokenizer
+from apna_gpt import _download, tokenizer
 from apna_gpt.tokenizer import BPETokenizer, StreamDecoder, fetch_gpt2_tokenizer_files
 
 TEXTS = ["Hello, world!", "  leading spaces", "I'm here—don't panic.", "नमस्ते 🙂",
@@ -20,14 +20,14 @@ EOT = "<|endoftext|>"
 
 
 @pytest.fixture(scope="module")
-def gpt2(tmp_path_factory):
-    files = fetch_gpt2_tokenizer_files(tmp_path_factory.mktemp("gpt2"))
+def gpt2(gpt2_cache_dir):
+    files = fetch_gpt2_tokenizer_files(gpt2_cache_dir)
     return BPETokenizer.from_gpt2(*files), tiktoken.get_encoding("gpt2")
 
 
 @pytest.mark.slow
-def test_matches_tiktoken_gpt2(tmp_path):
-    enc, bpe = fetch_gpt2_tokenizer_files(tmp_path)
+def test_matches_tiktoken_gpt2(gpt2_cache_dir):
+    enc, bpe = fetch_gpt2_tokenizer_files(gpt2_cache_dir)
     ours = BPETokenizer.from_gpt2(enc, bpe)
     ref = tiktoken.get_encoding("gpt2")
     for s in TEXTS:
@@ -90,7 +90,7 @@ def fake_hub(monkeypatch):
         return io.BytesIO(served[url.rsplit("/", 1)[1]])
 
     monkeypatch.setattr(tokenizer, "GPT2_FILES", pinned)
-    monkeypatch.setattr(tokenizer.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(_download.urllib.request, "urlopen", urlopen)
     return requested
 
 
@@ -99,7 +99,11 @@ def test_fetch_downloads_from_the_gpt2_repo_once(fake_hub, tmp_path):
     enc, bpe = fetch_gpt2_tokenizer_files(cache)
     assert (enc, bpe) == (cache / "encoder.json", cache / "vocab.bpe")
     assert enc.read_bytes() == b'{"a": 0}' and bpe.read_bytes() == b"#version: 0.2\n"
-    base = "https://huggingface.co/openai-community/gpt2/resolve/main/"
+    # A commit id, not "main", so the files behind these URLs can never change.
+    base = (
+        "https://huggingface.co/openai-community/gpt2/resolve/"
+        "607a30d783dfa663caf39e06633721c8d4cfcd7e/"
+    )
     assert fake_hub == [base + "vocab.json", base + "merges.txt"]
 
     fetch_gpt2_tokenizer_files(cache)
