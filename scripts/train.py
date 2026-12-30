@@ -50,8 +50,12 @@ TINY_TRAIN = TrainConfig(
 )
 TINY_CONFIG = GPTConfig(vocab_size=8192, block_size=16, n_layer=2, n_head=2, n_embd=32)
 
+# mini uses PyTorch's fused attention: the same maths as our own, but faster.
 # The vocab_size of a preset is replaced by the tokenizer's.
-PRESETS = {"mini": (MINI_CONFIG, MINI_TRAIN), "tiny": (TINY_CONFIG, TINY_TRAIN)}
+PRESETS = {
+    "mini": (dataclasses.replace(MINI_CONFIG, use_sdpa=True), MINI_TRAIN),
+    "tiny": (TINY_CONFIG, TINY_TRAIN),
+}
 
 
 def positive(text: str) -> int:

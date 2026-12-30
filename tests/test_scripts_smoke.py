@@ -1,12 +1,16 @@
 """Run the command-line scripts as a user would, and check the Colab notebook file."""
 
 import csv
+import dataclasses
+import importlib.util
 import json
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+from apna_gpt.model import MINI_CONFIG
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -122,3 +126,53 @@ def test_notebook_is_clean():
         assert cell["outputs"] == [] and cell["execution_count"] is None
         assert cells[i - 1]["cell_type"] == "markdown"  # every step is explained
         compile("".join(cell["source"]), f"cell {i}", "exec")
+
+
+def test_mini_preset_is_mini_config_with_fused_attention():
+    spec = importlib.util.spec_from_file_location("train_cli", SCRIPTS / "train.py")
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    assert cli.PRESETS["mini"][0] == dataclasses.replace(MINI_CONFIG, use_sdpa=True)
+    assert not MINI_CONFIG.use_sdpa and not cli.PRESETS["tiny"][0].use_sdpa
+
+
+def notebook_cell(marker):
+    cells = json.loads(NOTEBOOK.read_text(encoding="utf-8"))["cells"]
+    sources = ["".join(cell["source"]) for cell in cells if cell["cell_type"] == "code"]
+    (found,) = [source for source in sources if marker in source]
+    return found
+
+
+@pytest.mark.parametrize("resumed", [True, False])
+def test_notebook_gpu_test_notices_a_failed_resume(resumed, tmp_path):
+    smoke_dir = tmp_path / "smoke"
+    calls = []
+
+    def fake_script(name, *args):
+        calls.append(args)
+        smoke_dir.mkdir(exist_ok=True)
+        # With eval_interval 500 the log looks the same whether or not the
+        # second run resumed: one row when each run ends.
+        with open(smoke_dir / "log.csv", "a", encoding="utf-8") as file:
+            file.write("iter\n30\n" if len(calls) == 1 else "60\n")
+        return "resuming from iteration 30\n" if resumed and len(calls) == 2 else ""
+
+    cell = notebook_cell("shutil.rmtree(SMOKE_DIR")
+    names = {"script": fake_script, "SMOKE_DIR": smoke_dir, "TOKENIZER": "t", "TOKEN_DIR": "d"}
+    if resumed:
+        exec(cell, names)
+    else:
+        with pytest.raises(AssertionError, match="resume"):
+            exec(cell, names)
+
+
+def test_notebook_run_streams_and_returns_output(capsys):
+    settings = notebook_cell("def run(*command):")
+    functions = settings[settings.index("def run(*command):") :]
+    names = {"subprocess": subprocess, "sys": sys, "REPO_DIR": ROOT}
+    exec(functions, names)
+    output = names["script"]("train.py", "--help")
+    assert "usage:" in output
+    assert "usage:" in capsys.readouterr().out
+    with pytest.raises(RuntimeError):
+        names["run"](sys.executable, "-c", "raise SystemExit(1)")
