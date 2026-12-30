@@ -18,6 +18,7 @@ import dataclasses
 import math
 import os
 import random
+import time
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -212,6 +213,7 @@ def train(
     out_dir also gets last.pt (the newest state, used to resume) and log.csv.
     With resume=True an existing last.pt is continued. `stop_after` stops at that
     step without changing the learning rate schedule, which follows max_iters.
+    A progress line is printed at every measurement.
     """
     cfg = train_cfg
     out_dir = Path(out_dir)
@@ -246,8 +248,12 @@ def train(
             scaler.load_state_dict(checkpoint["scaler"])
         it, best_val = checkpoint["iteration"], checkpoint["best_val"]
         _restore_rng(checkpoint, generator)  # last, as building the model used random numbers
+        print(f"resuming from iteration {it}", flush=True)
 
     end = cfg.max_iters if stop_after is None else min(stop_after, cfg.max_iters)
+    if it >= end:
+        print(f"already finished: at iteration {it}, asked to run to {end}", flush=True)
+    start_it, start_time = it, time.monotonic()
     model.train()
     while it < end:
         lr = lr_at(it, cfg)
@@ -302,4 +308,12 @@ def train(
                 save_checkpoint(best_path, *state, scaler=scaler, generator=generator)
             save_checkpoint(last_path, *state, scaler=scaler, generator=generator)
             _append_log(out_dir / "log.csv", [it, train_loss, val_loss, lr])
+            minutes = (time.monotonic() - start_time) / 60
+            minutes_left = minutes / (it - start_it) * (cfg.max_iters - it)
+            print(
+                f"iter {it}/{cfg.max_iters} | train loss {train_loss:.3f} | "
+                f"val loss {val_loss:.3f} | {minutes:.1f} min so far, "
+                f"about {minutes_left:.0f} min left",
+                flush=True,
+            )
     return best_path

@@ -25,6 +25,12 @@ Two models built on **one hand-written codebase**:
 - Tests at every step, run in GitHub Actions
 - Honest results: loss curves, evaluation scores, and sample outputs, including bad ones
 
+## Train it yourself
+
+Apna GPT Mini can be trained on a free Google Colab T4 GPU with [`notebooks/01_train_mini.ipynb`](notebooks/01_train_mini.ipynb). In Colab choose **File → Open notebook → GitHub**, enter `HarshitVanani/apna-gpt`, pick the branch and open the notebook. Then select a T4 GPU and **Run all**. If Colab disconnects, Run all again: training resumes from the last checkpoint on your Google Drive.
+
+The training code is also three command-line scripts, each with `--help`: `scripts/train_tokenizer.py`, `scripts/prepare_data.py` and `scripts/train.py` (install first with `pip install -e .`). Explanations are in the [learning notes](docs/learn/README.md).
+
 ## Limitations
 
 These are small models. They will make mistakes and get facts wrong, and they are not a replacement for ChatGPT. The point of this project is understanding how a GPT works from the inside.
