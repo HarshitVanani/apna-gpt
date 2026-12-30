@@ -1,6 +1,6 @@
 # Apna GPT
 
-A GPT-style language model written from scratch in PyTorch, with a chat website that runs fully in your browser on iPhone, Android and desktop. No server is involved.
+A GPT-style language model written from scratch in PyTorch, with a planned chat website that will run fully in your browser on iPhone, Android and desktop. No server will be involved.
 
 > **Status:** in development. The design is in [`apna_gpt_design.md`](apna_gpt_design.md).
 
@@ -27,7 +27,7 @@ Two models built on **one hand-written codebase**:
 
 ## Train it yourself
 
-Apna GPT Mini can be trained on a free Google Colab T4 GPU with [`notebooks/01_train_mini.ipynb`](notebooks/01_train_mini.ipynb). In Colab choose **File → Open notebook → GitHub**, enter `HarshitVanani/apna-gpt`, pick the branch and open the notebook. Then select a T4 GPU and **Run all**. If Colab disconnects, Run all again: training resumes from the last checkpoint on your Google Drive.
+Apna GPT Mini can be trained on a free Google Colab T4 GPU with [`notebooks/01_train_mini.ipynb`](notebooks/01_train_mini.ipynb). In Colab choose **File → Open notebook → GitHub**, enter `HarshitVanani/apna-gpt` and open the notebook (it uses the `main` branch). Then select a T4 GPU and **Run all**. If Colab disconnects, Run all again: training resumes from the last checkpoint on your Google Drive.
 
 The training code is also three command-line scripts, each with `--help`: `scripts/train_tokenizer.py`, `scripts/prepare_data.py` and `scripts/train.py` (install first with `pip install -e .`). Explanations are in the [learning notes](docs/learn/README.md).
 
@@ -38,10 +38,10 @@ These are small models. They will make mistakes and get facts wrong, and they ar
 ## Build progress
 
 - [x] Design
-- [ ] Tokenizer
-- [ ] Model
+- [x] Tokenizer
+- [x] Model
 - [ ] Training (Apna GPT Mini)
-- [ ] GPT-2 weight loading + equivalence test
+- [x] GPT-2 weight loading + equivalence test
 - [ ] Instruction fine-tuning (Apna GPT-2 Chat)
 - [ ] Browser engine
 - [ ] Chat website + live demo

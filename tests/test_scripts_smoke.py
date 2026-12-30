@@ -92,7 +92,10 @@ def test_no_resume_refuses_to_overwrite(prepared, tmp_path):
         ("train_tokenizer.py", ["--input", FIXTURE, "--out", "t.json", "--sample-mb", 0]),
         ("train_tokenizer.py", ["--input", FIXTURE, "--out", "t.json", "--vocab-size", 8192]),
         ("prepare_data.py", ["--input", FIXTURE, "--tokenizer", "no.json", "--out", "a.bin"]),
-        ("train.py", ["--tokenizer", "no.json", "--data-dir", ".", "--out-dir", "o"]),
+        (
+            "train.py",
+            ["--tokenizer", "no.json", "--data-dir", ".", "--out-dir", "o", "--device", "cpu"],
+        ),
     ],
 )
 def test_errors_are_clear(name, args, tmp_path):
@@ -100,6 +103,30 @@ def test_errors_are_clear(name, args, tmp_path):
     result = subprocess.run(command, capture_output=True, text=True, timeout=60, cwd=tmp_path)
     assert result.returncode != 0
     assert "error:" in result.stderr and "Traceback" not in result.stderr
+
+
+def load_script(name):
+    spec = importlib.util.spec_from_file_location(f"cli_{Path(name).stem}", SCRIPTS / name)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+def test_failed_tokenizer_save_leaves_no_tmp_file(tmp_path, monkeypatch, error):
+    cli = load_script("train_tokenizer.py")
+
+    def die_midway(self, path):
+        Path(path).write_text("half", encoding="utf-8")
+        raise error("disk full")
+
+    monkeypatch.setattr(cli.BPETokenizer, "save", die_midway)
+    out = tmp_path / "t.json"
+    args = ["--input", str(FIXTURE), "--vocab-size", "265", "--out", str(out)]
+    monkeypatch.setattr(sys, "argv", ["train_tokenizer.py", *args])
+    with pytest.raises(SystemExit if error is OSError else error):
+        cli.main()
+    assert not list(tmp_path.iterdir())
 
 
 def test_sample_cut_inside_a_character(tmp_path):
@@ -129,9 +156,7 @@ def test_notebook_is_clean():
 
 
 def test_mini_preset_is_mini_config_with_fused_attention():
-    spec = importlib.util.spec_from_file_location("train_cli", SCRIPTS / "train.py")
-    cli = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(cli)
+    cli = load_script("train.py")
     assert cli.PRESETS["mini"][0] == dataclasses.replace(MINI_CONFIG, use_sdpa=True)
     assert not MINI_CONFIG.use_sdpa and not cli.PRESETS["tiny"][0].use_sdpa
 
@@ -176,3 +201,12 @@ def test_notebook_run_streams_and_returns_output(capsys):
     assert "usage:" in capsys.readouterr().out
     with pytest.raises(RuntimeError):
         names["run"](sys.executable, "-c", "raise SystemExit(1)")
+
+
+def test_notebook_stops_without_a_gpu(monkeypatch):
+    def no_nvidia_smi(*args, **kwargs):
+        raise FileNotFoundError("nvidia-smi")
+
+    monkeypatch.setattr(subprocess, "run", no_nvidia_smi)
+    with pytest.raises(RuntimeError, match="Runtime → Change runtime type → T4 GPU"):
+        exec(notebook_cell("nvidia-smi"), {})

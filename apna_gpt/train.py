@@ -2,8 +2,8 @@
 
 Free Colab GPUs disconnect without warning, so two things matter here:
 
-* resuming is exact: a checkpoint holds everything that decides the next step
-  (weights, optimizer, loss scaler, iteration and every random state), so a
+* resuming is exact: last.pt holds everything that decides the next step
+  (weights, optimizer, loss scaler, iteration and the random states), so a
   stopped and resumed run does the same maths as one that never stopped;
 * saving is crash-safe: a checkpoint is written under another name and then
   renamed, so the file on disk is always a complete one.
@@ -17,7 +17,6 @@ import csv
 import dataclasses
 import math
 import os
-import random
 import time
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -76,7 +75,7 @@ def save_checkpoint(
     scaler: torch.amp.GradScaler | None = None,
     generator: torch.Generator | None = None,
 ) -> None:
-    """Write everything needed to carry on from step `it`, atomically.
+    """Write everything needed to carry on from step `it`, atomically (last.pt).
 
     `generator` is the one that picks the training batches.
     """
@@ -92,10 +91,29 @@ def save_checkpoint(
         # Random states: dropout uses torch's, batches use the generator.
         "torch_rng": torch.get_rng_state(),
         "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
-        "numpy_rng": np.random.get_state(),
-        "python_rng": random.getstate(),
         "data_rng": generator.get_state() if generator else None,
     }
+    _atomic_save(checkpoint, path)
+
+
+def save_best(path: Path, model: GPT, it: int, model_cfg: GPTConfig, best_val: float) -> None:
+    """Write the best model so far (best.pt), atomically.
+
+    Only what generating text needs: without the optimizer and random states the
+    file is about a third of the size, so Google Drive does not fill up. It cannot
+    be used to resume training; last.pt is for that.
+    """
+    checkpoint = {
+        "model": model.state_dict(),
+        "model_cfg": dataclasses.asdict(model_cfg),
+        "iter": it,
+        "best_val": best_val,
+    }
+    _atomic_save(checkpoint, path)
+
+
+def _atomic_save(checkpoint: dict, path: Path) -> None:
+    """torch.save that leaves either the old file or the whole new one at `path`."""
     path = Path(path)
     temp_path = path.with_name(path.name + ".tmp")  # same folder, so the rename is atomic
     try:
@@ -110,13 +128,12 @@ def save_checkpoint(
 
 
 def load_checkpoint(path: Path, device: str) -> dict:
-    """Read a checkpoint written by save_checkpoint, with its tensors on `device`.
+    """Read a checkpoint (last.pt or best.pt), with its tensors on `device`.
 
-    SECURITY: weights_only=False lets the file run any code while it loads. It is
-    needed for the numpy and Python random states. Only load checkpoints that you
-    made yourself; never one downloaded from someone else.
+    weights_only=True: only tensors and plain Python values are read, so loading
+    a file cannot run code hidden in it.
     """
-    return torch.load(path, map_location=device, weights_only=False)
+    return torch.load(path, map_location=device, weights_only=True)
 
 
 def _restore_rng(checkpoint: dict, generator: torch.Generator) -> None:
@@ -125,8 +142,6 @@ def _restore_rng(checkpoint: dict, generator: torch.Generator) -> None:
     torch.set_rng_state(checkpoint["torch_rng"].cpu())
     if checkpoint["cuda_rng"] is not None and torch.cuda.is_available():
         torch.cuda.set_rng_state_all([state.cpu() for state in checkpoint["cuda_rng"]])
-    np.random.set_state(checkpoint["numpy_rng"])
-    random.setstate(checkpoint["python_rng"])
     generator.set_state(checkpoint["data_rng"].cpu())
 
 
@@ -226,8 +241,6 @@ def train(
 
     # Seed everything before building the model, so its starting weights repeat.
     torch.manual_seed(cfg.seed)  # also seeds the GPU
-    np.random.seed(cfg.seed)
-    random.seed(cfg.seed)
     generator = torch.Generator().manual_seed(cfg.seed)  # picks the training batches
     model = GPT(model_cfg).to(cfg.device)
     optimizer = _make_optimizer(model, cfg)
@@ -303,9 +316,9 @@ def train(
                 )
             improved = val_loss < best_val
             best_val = min(best_val, val_loss)
-            state = (model, optimizer, it, model_cfg, cfg, best_val)
             if improved:
-                save_checkpoint(best_path, *state, scaler=scaler, generator=generator)
+                save_best(best_path, model, it, model_cfg, best_val)
+            state = (model, optimizer, it, model_cfg, cfg, best_val)
             save_checkpoint(last_path, *state, scaler=scaler, generator=generator)
             _append_log(out_dir / "log.csv", [it, train_loss, val_loss, lr])
             minutes = (time.monotonic() - start_time) / 60

@@ -50,8 +50,11 @@ def main() -> None:
         # Write under another name first: an interrupted run must not leave a
         # half-written tokenizer.json that looks finished.
         temp_path = args.out.with_name(args.out.name + ".tmp")
-        tokenizer.save(temp_path)
-        os.replace(temp_path, args.out)
+        try:
+            tokenizer.save(temp_path)
+            os.replace(temp_path, args.out)
+        finally:
+            temp_path.unlink(missing_ok=True)  # already renamed away if all went well
     except (OSError, ValueError) as error:
         parser.exit(1, f"error: {error}\n")
     print(

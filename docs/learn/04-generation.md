@@ -28,5 +28,6 @@ happens on every step, so generation can keep going past the limit.
 
 Generation takes a while, and a person waiting for a full answer sees nothing until it ends.
 Yielding each token as soon as it is chosen lets the chat page show words as they arrive. The
-caller can also stop early by closing the generator, and that is why the code puts the train mode
-back inside `finally`, so a stopped generation does not leave the model in eval mode.
+caller can also stop early by closing the generator, so the code restores the train/eval mode
+inside `finally`: it happens when the generator finishes or is closed. While it is paused
+mid-stream, the model stays in eval mode.

@@ -36,8 +36,13 @@ def test_stops_before_stop_token():
     assert stop not in out and out == greedy[: greedy.index(stop)]
 
 
-def test_long_prompt_is_cropped_not_crashing():
-    assert len(list(generate(m(), list(range(40)) * 2, 3, temperature=0))) == 3
+def test_long_prompt_is_cropped_to_its_last_tokens():
+    prompt = list(range(40)) * 2
+    first, last = prompt[: TINY.block_size], prompt[-TINY.block_size :]
+    expected = list(generate(m(), last, 3, temperature=0))
+    # The two windows must give different text, or this test could not tell them apart.
+    assert list(generate(m(), first, 3, temperature=0)) != expected
+    assert list(generate(m(), prompt, 3, temperature=0)) == expected
 
 
 @pytest.mark.parametrize(

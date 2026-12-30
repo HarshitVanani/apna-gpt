@@ -3,7 +3,8 @@
 import csv
 import dataclasses
 import math
-import random
+import os
+import pickle
 
 import numpy as np
 import pytest
@@ -11,6 +12,7 @@ import torch
 from conftest import TINY
 
 import apna_gpt.train as train_module
+from apna_gpt.generate import generate
 from apna_gpt.model import GPT
 from apna_gpt.train import (
     TrainConfig,
@@ -92,8 +94,6 @@ def test_resume_is_exact_with_dropout_accumulation_and_scaler(
     train(model_cfg, cfg, *tiny_bins, tmp_path / "a")
     train(model_cfg, cfg, *tiny_bins, tmp_path / "b", stop_after=7)
     torch.manual_seed(999)  # a new Colab session starts with other random states
-    np.random.seed(999)
-    random.seed(999)
     train(model_cfg, cfg, *tiny_bins, tmp_path / "b")
     assert_same_weights(tmp_path / "a", tmp_path / "b")
     assert bool(load_checkpoint(tmp_path / "b" / "last.pt", "cpu")["scaler"]) == use_scaler
@@ -125,15 +125,41 @@ def test_checkpoint_contents(tmp_path, tiny_bins):
     ckpt = load_checkpoint(tmp_path / "last.pt", "cpu")
     assert ckpt["model_cfg"] == dataclasses.asdict(TINY)
     assert ckpt["train_cfg"] == dataclasses.asdict(cfg)
-    assert {
+    assert ckpt.keys() == {
+        "model",
         "optimizer",
         "scaler",
+        "iteration",
+        "model_cfg",
+        "train_cfg",
         "best_val",
         "torch_rng",
-        "numpy_rng",
-        "python_rng",
+        "cuda_rng",
         "data_rng",
-    } <= ckpt.keys()
+    }
+
+
+def test_best_checkpoint_has_only_what_generation_needs(tmp_path, tiny_bins):
+    best = train(TINY, dataclasses.replace(CFG, max_iters=3), *tiny_bins, tmp_path)
+    ckpt = load_checkpoint(best, "cpu")
+    # No optimizer, scaler or random states: those triple the file and fill Drive.
+    assert ckpt.keys() == {"model", "model_cfg", "iter", "best_val"}
+    assert ckpt["iter"] == 3 and math.isfinite(ckpt["best_val"])
+    assert best.stat().st_size < (tmp_path / "last.pt").stat().st_size / 2
+    model = GPT(type(TINY)(**ckpt["model_cfg"]))
+    model.load_state_dict(ckpt["model"])
+    assert len(list(generate(model, [1, 2], 4, temperature=0))) == 4
+
+
+class _RunsCode:
+    def __reduce__(self):
+        return os.getcwd, ()  # harmless, but stands for any function a file could call
+
+
+def test_loading_a_checkpoint_cannot_run_code(tmp_path):
+    torch.save({"model": _RunsCode()}, tmp_path / "evil.pt")
+    with pytest.raises(pickle.UnpicklingError):
+        load_checkpoint(tmp_path / "evil.pt", "cpu")
 
 
 def test_weight_decay_only_on_linear_weights():

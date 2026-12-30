@@ -39,7 +39,10 @@ def test_logits_match_reference(pair):
     for p in PROMPTS:
         x = torch.tensor([tok.encode(p)])
         with torch.no_grad():
-            assert torch.allclose(ours(x)[0], ref(x).logits, atol=1e-4)
+            ours_logits, ref_logits = ours(x)[0], ref(x).logits
+        assert ours_logits.shape == ref_logits.shape  # allclose alone would broadcast
+        # rtol=0: the default would allow about 1e-3 on logits of size ~100.
+        assert torch.allclose(ours_logits, ref_logits, rtol=0, atol=1e-4)
 
 
 @pytest.mark.slow

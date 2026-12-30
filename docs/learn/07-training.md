@@ -17,9 +17,11 @@ Weight decay shrinks a weight a little at every step, which discourages the
 model from relying on very large numbers and so reduces overfitting. That makes
 sense for the matrices that multiply the data. Biases and LayerNorm scales are
 few and only shift or rescale values; pulling them to zero does not help.
-Embeddings are 2-D too, but each row is the description of one token or position
-(a lookup, not a multiplication of the input), so we leave them alone. The output
-layer shares the token embedding's matrix, so it is not decayed either.
+Embeddings are 2-D too, but we chose not to decay them: each row is the
+description of one token or position (a lookup, not a multiplication of the
+input). This is a design choice, not a rule. nanoGPT, for example, does decay
+`wte` and `wpe`; both are used in practice. The output layer shares the token
+embedding's matrix, so it is not decayed either.
 
 **3. What does gradient clipping do?**
 
@@ -45,4 +47,5 @@ straight into `last.pt`, the old checkpoint would already be gone and the new
 one would be incomplete. So we write the `.tmp` file first and then call
 `os.replace`, which swaps the names in one indivisible step: `last.pt` is always
 either the whole old file or the whole new one. (On Google Drive this promise is
-weaker than on a normal disk, so it is worth keeping `best.pt` too.)
+weaker than on a normal disk. `best.pt` is a second copy of the weights, though
+training cannot resume from it.)
