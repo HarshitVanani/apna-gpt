@@ -1,6 +1,6 @@
 # Apna GPT — Design
 
-Date: 2026-12-30 · Owner: Harshit Vanani (GitHub: HarshitVanani) · Status: draft, awaiting approval
+Date: 2026-12-30 · Owner: Harshit Vanani (GitHub: HarshitVanani) · Status: approved by Harshit on 2026-12-30
 
 ## 1. Intent and why
 
