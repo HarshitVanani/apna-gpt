@@ -10,12 +10,17 @@ A model works on numbers, not text, so a tokenizer turns text into token ids.
 
 As in GPT-2, text is first cut into word-like chunks and merges never cross a
 chunk boundary.
+
+GPT-2's own tokenizer files can be loaded too (`fetch_gpt2_tokenizer_files`
+and `BPETokenizer.from_gpt2`).
 """
 
 from __future__ import annotations
 
 import codecs
+import hashlib
 import json
+import urllib.request
 from collections import Counter, defaultdict
 from itertools import pairwise
 from pathlib import Path
@@ -29,6 +34,65 @@ import regex  # unlike the built-in `re`, it understands \p{L} (letter) and \p{N
 GPT2_SPLIT_PATTERN = r"""'(?:[sdmt]|ll|ve|re)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
 
 Pair = tuple[int, int]
+
+# GPT-2's tokenizer files. The Hugging Face repo calls them vocab.json and merges.txt;
+# they are byte for byte OpenAI's encoder.json and vocab.bpe, the names used here.
+GPT2_BASE_URL = "https://huggingface.co/openai-community/gpt2/resolve/main/"
+# local name -> (name in the repo, SHA-256 of the genuine file)
+GPT2_FILES = {
+    "encoder.json": (
+        "vocab.json",
+        "196139668be63f3b5d6574427317ae82f612a97c5d1cdaf36ed2256dbf636783",
+    ),
+    "vocab.bpe": (
+        "merges.txt",
+        "1ce1664773c50f3e0cc8842619a93edc4624525b728b188a9e0be33b7726adc5",
+    ),
+}
+GPT2_END_OF_TEXT = "<|endoftext|>"
+
+
+def fetch_gpt2_tokenizer_files(cache_dir: Path) -> tuple[Path, Path]:
+    """Return the paths of GPT-2's encoder.json and vocab.bpe, downloading if needed.
+
+    Every file is checked against its pinned SHA-256, including one that is already
+    in `cache_dir`, so a damaged or altered file is never used.
+    """
+    cache_dir = Path(cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for local_name, (remote_name, sha256) in GPT2_FILES.items():
+        path = cache_dir / local_name
+        paths.append(path)
+        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == sha256:
+            continue
+        with urllib.request.urlopen(GPT2_BASE_URL + remote_name, timeout=60) as response:
+            data = response.read()
+        actual = hashlib.sha256(data).hexdigest()
+        if actual != sha256:
+            raise ValueError(f"{remote_name}: SHA-256 is {actual}, expected {sha256}")
+        # Write under a temporary name first: an interrupted write must not leave
+        # a half file under the real name.
+        temporary = path.with_name(path.name + ".part")
+        temporary.write_bytes(data)
+        temporary.replace(path)
+    return paths[0], paths[1]
+
+
+def _gpt2_char_to_byte() -> dict[str, int]:
+    """Invert GPT-2's `bytes_to_unicode` table.
+
+    GPT-2 writes tokens as text, so it gives each of the 256 bytes a printable
+    character. Bytes that are already printable stand for themselves. The other
+    68 (space, newline, control bytes, ...) get the characters from U+0100 up,
+    in order: that is why a space shows up as "Ġ" (U+0120).
+    """
+    printable = [*range(ord("!"), ord("~") + 1), *range(0xA1, 0xAC + 1), *range(0xAE, 0xFF + 1)]
+    table = {chr(b): b for b in printable}
+    others = (b for b in range(256) if b not in printable)
+    for n, b in enumerate(others):
+        table[chr(256 + n)] = b
+    return table
 
 
 def _merge(ids: list[int], pair: Pair, new_id: int) -> list[int]:
@@ -154,6 +218,32 @@ class BPETokenizer:
             special_ids[token] = len(vocab)
             vocab[len(vocab)] = token.encode("utf-8")
         return cls(merges, vocab, special_ids)
+
+    @classmethod
+    def from_gpt2(cls, encoder_json: Path, vocab_bpe: Path) -> BPETokenizer:
+        """Build GPT-2's tokenizer from its two files, keeping GPT-2's token ids.
+
+        encoder.json maps token text -> id. vocab.bpe lists the merges, one
+        "left right" pair per line, earliest first.
+        """
+        encoder = json.loads(Path(encoder_json).read_text(encoding="utf-8"))
+        char_to_byte = _gpt2_char_to_byte()
+
+        vocab = {}
+        for token, i in sorted(encoder.items(), key=lambda item: item[1]):
+            if token == GPT2_END_OF_TEXT:  # written as plain text, not as byte characters
+                vocab[i] = token.encode("utf-8")
+            else:
+                vocab[i] = bytes(char_to_byte[c] for c in token)
+
+        merges = {}
+        lines = Path(vocab_bpe).read_text(encoding="utf-8").split("\n")
+        for line in lines[1:]:  # the first line is a "#version" header
+            if line:
+                left, right = line.split()
+                merges[encoder[left], encoder[right]] = encoder[left + right]
+
+        return cls(merges, vocab, {GPT2_END_OF_TEXT: encoder[GPT2_END_OF_TEXT]})
 
     def encode(
         self, text: str, allowed_special: Literal["none", "all"] | set[str] = "none"
