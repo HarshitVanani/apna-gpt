@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main] # other branches are checked by their pull request, not twice
+  pull_request:
+  workflow_dispatch: # "Run workflow" button; gitleaks then scans the whole history
+
+permissions:
+  contents: read
+  pull-requests: read # gitleaks lists the commits of a pull request
+
+env:
+  PYTHON_VERSION: "3.12"
+  # CPU-only PyTorch: the default Linux wheel downloads gigabytes of GPU libraries.
+  TORCH_INDEX: https://download.pytorch.org/whl/cpu
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install ruff
+      - run: ruff check .
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install torch --index-url "$TORCH_INDEX"
+      - run: pip install -e ".[test]"
+      - run: pytest -m "not slow" -v
+
+  test-slow:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/cache@v6
+        with:
+          # apna-gpt: our verified GPT-2 files. huggingface: transformers' reference copy.
+          path: |
+            ~/.cache/apna-gpt
+            ~/.cache/huggingface
+          # Named after the pinned GPT-2 revision: change both together.
+          key: gpt2-${{ runner.os }}-607a30d7
+      - run: pip install torch --index-url "$TORCH_INDEX"
+      - run: pip install -e ".[test]"
+      - run: pytest -m slow -v
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      # PyPI's torch on purpose: pip-audit cannot check the "+cpu" builds.
+      - run: pip install --upgrade pip
+      - run: pip install -e ".[test]"
+      - run: pip install pip-audit && pip-audit
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # All commits, so gitleaks can find the range to scan. On push and pull_request
+          # it scans only the new commits; a manual run scans the whole history.
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
