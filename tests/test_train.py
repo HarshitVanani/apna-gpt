@@ -220,11 +220,25 @@ def test_refuses_to_overwrite_or_mix_runs(tmp_path, tiny_bins):
     assert (tmp_path / "last.pt").read_bytes() == before
 
 
-@pytest.mark.parametrize("bf16", [True, False])
-def test_precision_choice_on_gpu(monkeypatch, bf16):
-    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda: bf16)
+@pytest.mark.parametrize(
+    "capability, expected",
+    [((7, 5), (torch.float16, True)), ((8, 0), (torch.bfloat16, False))],  # T4, then A100
+)
+def test_amp_settings_follow_gpu_capability(monkeypatch, capability, expected):
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device=None: capability)
+    # A T4 reports emulated bf16 as "supported", which must not be what decides.
+    monkeypatch.setattr(torch.cuda, "is_bf16_supported", lambda: True)
+    assert train_module._amp_settings("cuda", True) == expected
+
+
+def test_no_amp_on_cpu_or_when_switched_off():
+    assert train_module._amp_settings("cpu", True) == (None, False)
+    assert train_module._amp_settings("cuda", False) == (None, False)
+
+
+@pytest.mark.parametrize("capability, scaled", [((7, 5), True), ((8, 0), False)])
+def test_precision_builds_a_scaler_only_for_fp16(monkeypatch, capability, scaled):
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device=None: capability)
     monkeypatch.setattr(torch.amp, "GradScaler", lambda device: f"scaler for {device}")
     gpu = dataclasses.replace(CFG, device="cuda", mixed_precision=True)
-    expected = (torch.bfloat16, None) if bf16 else (torch.float16, "scaler for cuda")
-    assert train_module._precision(gpu) == expected
-    assert train_module._precision(CFG) == (None, None)  # CPU: full precision
+    assert train_module._precision(gpu)[1] == ("scaler for cuda" if scaled else None)

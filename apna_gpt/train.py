@@ -145,15 +145,23 @@ def _make_optimizer(model: GPT, cfg: TrainConfig) -> torch.optim.AdamW:
     return torch.optim.AdamW(groups, lr=cfg.lr, betas=(0.9, 0.95))
 
 
+def _amp_settings(device: str, mixed_precision: bool) -> tuple[torch.dtype | None, bool]:
+    """Choose the number format: (autocast type, whether a loss scaler is needed)."""
+    if not (mixed_precision and device.startswith("cuda")):
+        return None, False  # ordinary 32-bit maths
+    # Real bf16 hardware starts at compute capability 8. Do not ask
+    # torch.cuda.is_bf16_supported(): it also says yes to slow emulated bf16.
+    if torch.cuda.get_device_capability(device)[0] >= 8:
+        return torch.bfloat16, False  # wide range of values, so no scaling needed
+    return torch.float16, True  # Colab's T4 (capability 7.5) takes this path
+
+
 def _precision(cfg: TrainConfig) -> tuple[torch.dtype | None, torch.amp.GradScaler | None]:
-    """Choose the number format: (autocast type, loss scaler)."""
-    if not (cfg.mixed_precision and cfg.device.startswith("cuda")):
-        return None, None  # ordinary 32-bit maths
-    if torch.cuda.is_bf16_supported():
-        return torch.bfloat16, None  # wide range of values, so no scaling needed
-    # Colab's T4 takes this path. Tiny fp16 gradients would round to zero, so the
-    # scaler multiplies the loss up and divides the gradients down again.
-    return torch.float16, torch.amp.GradScaler("cuda")
+    """The autocast type and, for fp16, the loss scaler."""
+    dtype, needs_scaler = _amp_settings(cfg.device, cfg.mixed_precision)
+    # Tiny fp16 gradients would round to zero, so the scaler multiplies the loss up
+    # and divides the gradients down again.
+    return dtype, torch.amp.GradScaler("cuda") if needs_scaler else None
 
 
 def _autocast(dtype: torch.dtype | None):
